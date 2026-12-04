@@ -109,7 +109,7 @@ html[data-mode="light"] #mode i { background: linear-gradient(90deg, currentColo
 /* reading heat bar: where in the book you've spent time, shown while scrolling */
 #heat {
   position: fixed;
-  right: calc(env(safe-area-inset-right) + 2px);
+  right: calc(env(safe-area-inset-right) + 9px);
   top: calc(env(safe-area-inset-top) + 12px);
   bottom: calc(env(safe-area-inset-bottom) + 70px);
   width: 4px;
