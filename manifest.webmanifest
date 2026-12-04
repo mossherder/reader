@@ -1,4 +1,5 @@
 {
+  "id": "/reader/",
   "name": "Reader",
   "short_name": "Reader",
   "start_url": "./",
