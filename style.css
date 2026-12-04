@@ -105,3 +105,19 @@ html[data-mode="light"] #mode i { background: linear-gradient(90deg, currentColo
 
 /* expand arrow matches the book text */
 #tools #toggle, #tools.open #toggle { color: var(--fg); opacity: 1; }
+
+/* reading heat bar: where in the book you've spent time, shown while scrolling */
+#heat {
+  position: fixed;
+  right: calc(env(safe-area-inset-right) + 2px);
+  top: calc(env(safe-area-inset-top) + 12px);
+  bottom: calc(env(safe-area-inset-bottom) + 70px);
+  width: 4px;
+  height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 82px);
+  border-radius: 2px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.6s;
+  z-index: 9;
+}
+#heat.on { opacity: 0.9; transition: opacity 0.15s; }

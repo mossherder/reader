@@ -73,8 +73,7 @@ function renderAll() {
 }
 
 // ---------- position ----------
-function topIndex() {
-  const y = window.scrollY;
+function topIndex(y = window.scrollY) {
   let lo = 0, hi = els.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
@@ -103,6 +102,90 @@ function savePos() {
   ls.set('lib', lib);
 }
 let saveTimer;
+
+// ---------- reading heat: seconds spent on each page, per book ----------
+// Time between two scrolls goes to the page that was in the middle of the screen. A gap longer
+// than IDLE (fell asleep, put the phone down) is thrown away entirely; hidden time never counts.
+const IDLE = 5 * 60 * 1000;
+let heat = null, heatId = null;   // heat[page] = seconds
+let mark = 0, markPage = 0;
+const heatKey = (id) => 'heat:' + id;
+function loadHeat() {
+  if (!book || heatId === book.id) return;
+  heatId = book.id;
+  heat = ls.get(heatKey(book.id), {});
+}
+function midPage() {
+  if (!book || !els.length) return 0;
+  return book.blocks[topIndex(scrollY + innerHeight / 2)][2] || 1;
+}
+function credit() {
+  const now = Date.now();
+  if (book && heat && markPage && mark && !document.hidden) {
+    const dt = now - mark;
+    if (dt > 0 && dt <= IDLE) heat[markPage] = (heat[markPage] || 0) + dt / 1000;
+  }
+  mark = document.hidden ? 0 : now;
+  markPage = midPage();
+}
+function saveHeat() {
+  if (!heat || !heatId) return;
+  const out = {};
+  for (const k in heat) out[k] = Math.round(heat[k] * 10) / 10;
+  ls.set(heatKey(heatId), out);
+}
+
+// thin bar down the right edge, shown while scrolling
+const bar = document.createElement('canvas');
+bar.id = 'heat';
+document.body.appendChild(bar);
+let barTimer;
+function drawHeat() {
+  if (!book || !heat || !book.numPages) return;
+  const dpr = devicePixelRatio || 1;
+  const H = Math.round(bar.clientHeight * dpr), W = Math.round(bar.clientWidth * dpr);
+  if (!H || !W) return;
+  if (bar.height !== H) bar.height = H;
+  if (bar.width !== W) bar.width = W;
+  const c = bar.getContext('2d');
+  c.clearRect(0, 0, W, H);
+  c.fillStyle = getComputedStyle(root).getPropertyValue('--fg').trim() || '#b3271e';
+  c.globalAlpha = 0.15;                                  // faint track
+  c.fillRect(0, 0, W, H);
+  const N = book.numPages;
+  const rows = new Float32Array(H);
+  let max = 0;
+  for (const k in heat) { if (heat[k] > max) max = heat[k]; }
+  for (const k in heat) {
+    const p = +k;
+    if (!(p >= 1 && p <= N) || !heat[k]) continue;
+    const a = Math.floor(((p - 1) / N) * H), b = Math.max(a + 1, Math.floor((p / N) * H));
+    for (let r = a; r < b && r < H; r++) if (heat[k] > rows[r]) rows[r] = heat[k];
+  }
+  if (max > 0) {
+    for (let r = 0; r < H; r++) {
+      if (!rows[r]) continue;
+      c.globalAlpha = 0.25 + 0.75 * Math.sqrt(rows[r] / max);
+      c.fillRect(0, r, W, 1);
+    }
+  }
+  // where you are now
+  const cur = midPage();
+  if (cur) {
+    const y = Math.min(H - 2 * dpr, Math.floor(((cur - 0.5) / N) * H) - dpr);
+    c.globalAlpha = 1;
+    c.fillRect(0, Math.max(0, y), W, 2 * dpr);
+  }
+}
+function showHeat() {
+  if (!book || !els.length) return;
+  loadHeat();
+  drawHeat();
+  bar.classList.add('on');
+  clearTimeout(barTimer);
+  barTimer = setTimeout(() => bar.classList.remove('on'), 1500);
+}
+
 // ---------- page label ("3/145") ----------
 function updatePage() {
   const el = $('page');
@@ -112,11 +195,14 @@ function updatePage() {
 }
 let pageFrame = 0;
 addEventListener('scroll', () => {
-  clearTimeout(saveTimer); saveTimer = setTimeout(savePos, 300);
-  if (!pageFrame) pageFrame = requestAnimationFrame(() => { pageFrame = 0; updatePage(); });
+  clearTimeout(saveTimer); saveTimer = setTimeout(() => { savePos(); saveHeat(); }, 300);
+  if (!pageFrame) pageFrame = requestAnimationFrame(() => { pageFrame = 0; updatePage(); loadHeat(); credit(); showHeat(); });
 }, { passive: true });
-addEventListener('pagehide', savePos);
-document.addEventListener('visibilitychange', () => document.hidden && savePos());
+addEventListener('pagehide', () => { credit(); savePos(); saveHeat(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { credit(); savePos(); saveHeat(); }
+  else { loadHeat(); credit(); }               // start a fresh stretch; time away never counts
+});
 
 // ---------- PDF -> reflowable blocks ----------
 let pdfjs;
@@ -216,7 +302,8 @@ function pageToBlocks(items) {
 
 async function openFile(file) {
   if (!file) return;
-  savePos();
+  credit(); savePos(); saveHeat();
+  heat = null; heatId = null; mark = 0; markPage = 0;
   status('Opening…');
   const lib_ = await loadPdfjs();
   const data = new Uint8Array(await file.arrayBuffer());
@@ -276,6 +363,7 @@ async function openFile(file) {
   status('', 0);
   updatePage();
   savePos();
+  loadHeat(); credit();
 }
 
 // ---------- UI ----------
@@ -328,6 +416,7 @@ setMode('red');
   const p = lib[book.id];
   if (p) setPos(p);
   updatePage();
+  loadHeat(); credit();
 })();
 
 // ---------- updates ----------
@@ -339,7 +428,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || reloading) return; // first install: nothing to refresh
     reloading = true;
-    savePos();
+    credit(); savePos(); saveHeat();
     location.reload();
   });
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
